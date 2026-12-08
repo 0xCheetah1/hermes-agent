@@ -106,7 +106,7 @@ def test_mode_is_remembered_per_profile(tmp_path, monkeypatch):
         monkeypatch.setattr(P, "prefs_path", lambda h=tmp_path / name: h / "recognition_panel.json")
         assert P.load_mode() == mode
     monkeypatch.setattr(P, "prefs_path", lambda: tmp_path / "fresh" / "recognition_panel.json")
-    assert P.load_mode() == "compact"
+    assert P.load_mode() == "hidden"          # off by default: the classic CLI cannot pin a corner panel
 
 
 def test_feedback_roundtrip_and_clear(tmp_path):
@@ -158,10 +158,12 @@ def test_resting_modes_toggle_and_expanded_is_not_persisted(tmp_path, monkeypatc
     cli._rec_init()
     opened = []
     cli._rec_open_expanded = lambda: opened.append(1)
-    cli._rec_cycle_mode(); assert cli._rec_mode == "hidden"
+    assert cli._rec_mode == "hidden"                                         # default
     cli._rec_cycle_mode(); assert cli._rec_mode == "compact"
+    cli._rec_cycle_mode(); assert cli._rec_mode == "hidden"
+    cli._handle_recpanel_command("/recpanel compact")
     cli._handle_recpanel_command("/recpanel expanded")
     assert opened and cli._rec_mode == "compact"
     assert json.loads((tmp_path / "p.json").read_text())["mode"] == "compact"
     (tmp_path / "p.json").write_text(json.dumps({"mode": "expanded"}))
-    assert P.load_mode() == "compact"                                        # old saved value maps to compact
+    assert P.load_mode() == "hidden"                                         # "expanded" is never a resting mode

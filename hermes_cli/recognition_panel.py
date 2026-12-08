@@ -69,9 +69,9 @@ def prefs_path() -> Path:
 def load_mode() -> str:
     try:
         mode = json.loads(prefs_path().read_text()).get("mode")
-        return mode if mode in ("compact", "hidden") else "compact"     # "expanded" is a popup, never a resting mode
+        return mode if mode in ("compact", "hidden") else "hidden"     # "expanded" is a popup, never a resting mode
     except Exception:
-        return "compact"
+        return "hidden"       # the classic CLI cannot pin a panel in a corner (it scrolls); opt in with /recpanel compact
 
 
 def save_mode(mode: str) -> None:
