@@ -255,7 +255,7 @@ def render_lines(snap: dict[str, Any], mode: str, cols: int, rows: int, sub: tup
     state = brain_state(snap, bool(sub_active), now)
     color = ICON_COLOR[state]
     if mode == "hidden":
-        return [[(f"fg:{color}", "🧠"), (f"fg:{GREY}", " F8")]]
+        return [[(f"fg:{color}", "🧠"), (f"fg:{GREY}", " /recpanel")]]
     width = COMPACT_W if mode == "compact" else EXPANDED_W
     inner = width - 2
     lines: list[Frag] = []
@@ -282,7 +282,7 @@ def render_lines(snap: dict[str, Any], mode: str, cols: int, rows: int, sub: tup
     lines.append([(f"fg:{GREY}", "latency "), ("", f"{p50:.0f}ms" if p50 is not None else "—"),
                   (f"fg:{GREY}", f" · {to} t/o" + (f" · {er} err" if er else ""))])
     if mode == "compact":
-        lines.append([(f"fg:{GREY}", "F8 mode · /recpanel")])
+        lines.append([(f"fg:{GREY}", "F8/Alt+M · /recpanel <mode>")])
         return _pad(lines, width)
 
     # ---- expanded: session counters, coverage, recent events, selected event detail
@@ -437,7 +437,9 @@ class CLIRecognitionPanelMixin:
         super()._register_extra_tui_keybindings(kb, input_area=input_area)
         from prompt_toolkit.filters import Condition
         idle = Condition(lambda: not (getattr(self, "_clarify_state", None) or getattr(self, "_approval_state", None)))
+        # F8 is swallowed by some terminals/multiplexers; Alt+M (Esc then m) is the portable fallback.
         kb.add("f8", filter=idle)(lambda event: self._rec_cycle_mode())
+        kb.add("escape", "m", filter=idle)(lambda event: self._rec_cycle_mode())
         kb.add("f9", filter=idle)(lambda event: self._rec_next_event())
 
     # -- actions
