@@ -1,4 +1,4 @@
-import { Box, Text } from '@hermes/ink'
+import { Box, terminalBackgroundHex, Text } from '@hermes/ink'
 import { useStore } from '@nanostores/react'
 import { atom } from 'nanostores'
 import { useEffect } from 'react'
@@ -120,6 +120,10 @@ function subLabel(feed: Feed): string {
   return feed.sub.active ? feed.sub.state || 'working' : 'idle'
 }
 
+// The terminal's own background (an OSC query, cached after the first ask) rather than a theme-derived fill — the
+// panel reads as a bordered window onto the same screen, not a visibly different-colored box pasted on top of it.
+const paneBg = (t: Theme) => terminalBackgroundHex() ?? t.color.statusBg
+
 function Card({ onIcon, t }: { onIcon: () => void; t: Theme }) {
   const feed = useFeed()
   const { snap } = feed
@@ -132,7 +136,7 @@ function Card({ onIcon, t }: { onIcon: () => void; t: Theme }) {
 
   return (
     <Box
-      backgroundColor={t.color.statusBg}
+      backgroundColor={paneBg(t)}
       borderColor={color}
       borderStyle="round"
       flexDirection="column"
@@ -192,7 +196,7 @@ function Icon({ onCard, t }: { onCard: () => void; t: Theme }) {
   const state = brainState(feed.snap, feed.sub.active)
 
   return (
-    <Box backgroundColor={t.color.statusBg} onClick={onCard} opaque paddingX={1} width={ICON_W}>
+    <Box backgroundColor={paneBg(t)} onClick={onCard} opaque paddingX={1} width={ICON_W}>
       <Text color={stateColor(t, state)}>🧠 ●</Text>
     </Box>
   )
@@ -223,7 +227,7 @@ function Detail({ cols, rows, selected, t }: { cols: number; rows: number; selec
   return (
     <Overlay backdrop zone="center">
       <Box
-        backgroundColor={t.color.statusBg}
+        backgroundColor={paneBg(t)}
         borderColor={color}
         borderStyle="round"
         flexDirection="column"

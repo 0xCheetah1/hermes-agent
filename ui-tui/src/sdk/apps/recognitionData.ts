@@ -220,7 +220,10 @@ export async function readSnapshot(sessionKey: string, profile: string, now = Da
       }
     }
 
-    snap.events = events.filter(e => e.decision !== 'subconscious_event').slice(0, 30)
+    // `no_match` is every tool call where recognition looked and found nothing — by far the most common row, and not
+    // individually interesting (there's nothing to inspect). The aggregate count above still shows it; the list below is
+    // for events worth looking at: delivered hints, suppressed repeats, timeouts, errors.
+    snap.events = events.filter(e => e.decision !== 'subconscious_event' && e.decision !== 'no_match').slice(0, 30)
     snap.delivered = DELIVERED.reduce((a, k) => a + (snap.counts[k] ?? 0), 0)
     snap.cached = snap.counts.injected_cached ?? 0
 
