@@ -31,7 +31,8 @@ POLL_SECONDS, HIDDEN_POLL_SECONDS = 1.5, 4.0
 DELIVERED = ("injected", "injected_cached", "doc_fallback")
 GREY, GREEN, YELLOW, RED = "#808080", "#3fb950", "#d4a72c", "#f85149"
 ICON_COLOR = {"grey": GREY, "green": GREEN, "yellow": YELLOW, "red": RED}
-GREEN_FOR, RED_FOR = 8.0, 30.0                    # seconds an event keeps the icon green / red
+GREEN_FOR, RED_FOR = 8.0, 30.0
+BOX_STYLE = "bg:#1c2128 fg:#c9d1d9"            # the panel's own background, distinct from the terminal                    # seconds an event keeps the icon green / red
 
 
 # ------------------------------------------------------------------ paths and preferences
@@ -68,7 +69,7 @@ def prefs_path() -> Path:
 def load_mode() -> str:
     try:
         mode = json.loads(prefs_path().read_text()).get("mode")
-        return mode if mode in MODES else "compact"
+        return mode if mode in ("compact", "hidden") else "compact"     # "expanded" is a popup, never a resting mode
     except Exception:
         return "compact"
 
@@ -247,7 +248,8 @@ def effective_mode(mode: str, cols: int) -> str:
 
 
 def render_lines(snap: dict[str, Any], mode: str, cols: int, rows: int, sub: tuple[Optional[bool], str],
-                 selected: int = 0, now: Optional[float] = None, coverage: Optional[tuple[int, int]] = None) -> list[Frag]:
+                 selected: int = 0, now: Optional[float] = None, coverage: Optional[tuple[int, int]] = None,
+                 width: Optional[int] = None) -> list[Frag]:
     """Panel body as styled lines. Pure: only formats ``snap``; each line is padded to one width."""
     now = now or time.time()
     mode = effective_mode(mode, cols)
@@ -255,11 +257,24 @@ def render_lines(snap: dict[str, Any], mode: str, cols: int, rows: int, sub: tup
     state = brain_state(snap, bool(sub_active), now)
     color = ICON_COLOR[state]
     if mode == "hidden":
-        return [[(f"fg:{color}", "🧠"), (f"fg:{GREY}", " /recpanel")]]
-    width = COMPACT_W if mode == "compact" else EXPANDED_W
+        return [[("", " "), (f"fg:{color}", "🧠"), ("", " ")]]
+    width = width or (COMPACT_W if mode == "compact" else EXPANDED_W)
     inner = width - 2
-    lines: list[Frag] = []
     word = {"grey": "idle", "green": "triggered", "yellow": "subconscious", "red": "error"}[state]
+    if mode == "compact":                      # 3 rows: it floats over the footer's top rule / input / bottom rule
+        sim = snap.get("last_score")
+        p50 = snap.get("p50")
+        sub_label = "n/a" if sub_active is None else (_fit(sub_text or "working", 10) if sub_active else "idle")
+        if snap.get("ok"):
+            tail = [(f"fg:{GREY}", " · "), ("", f"{p50:.0f}ms" if p50 is not None else "—")]
+        else:
+            tail = [(f"fg:{RED if 'no runtime' not in snap.get('error', '') else GREY}", " " + _fit(snap.get("error") or "no telemetry", 10))]
+        rows3 = [[(f"fg:{color} bold", "🧠 "), ("bold", "Recognition "), (f"fg:{color}", f"● {word}")],
+                 [(f"fg:{GREY}", "sim "), (f"fg:{GREEN}", _bar(sim, 8)), ("", f" {sim:.2f}" if sim is not None else " —"), *tail],
+                 [(f"fg:{GREY}", "hints "), ("", str(snap.get("delivered", 0))), (f"fg:{GREY}", " · subcon "),
+                  (f"fg:{YELLOW}" if sub_active else "", sub_label)]]
+        return _pad([[("", " "), *r] for r in rows3], width)
+    lines: list[Frag] = []
     lines.append([(f"fg:{color} bold", "🧠 "), ("bold", "Recognition "), (f"fg:{color}", f"● {word}")])
     if not snap.get("ok"):
         lines.append([(f"fg:{RED if 'no runtime' not in snap.get('error', '') else GREY}",
@@ -281,10 +296,6 @@ def render_lines(snap: dict[str, Any], mode: str, cols: int, rows: int, sub: tup
     er = snap["counts"].get("error", 0) if snap.get("counts") else 0
     lines.append([(f"fg:{GREY}", "latency "), ("", f"{p50:.0f}ms" if p50 is not None else "—"),
                   (f"fg:{GREY}", f" · {to} t/o" + (f" · {er} err" if er else ""))])
-    if mode == "compact":
-        lines.append([(f"fg:{GREY}", "F8/Alt+M · /recpanel <mode>")])
-        return _pad(lines, width)
-
     # ---- expanded: session counters, coverage, recent events, selected event detail
     c = snap.get("counts", {})
     lines.append([(f"fg:{GREY}", _fit(f"session: {snap.get('delivered', 0)} delivered · {c.get('no_match', 0)} none · "
@@ -420,18 +431,24 @@ class CLIRecognitionPanelMixin:
         from prompt_toolkit.layout.dimension import Dimension
         return Dimension.exact(max(1, len(self._rec_lines())))
 
-    # -- extension hooks
-    def _get_extra_tui_widgets(self) -> list:
-        extra = super()._get_extra_tui_widgets()
+    def _rec_width(self):
+        from prompt_toolkit.layout.dimension import Dimension
+        lines = self._rec_lines()
+        return Dimension.exact(max(1, max((sum(len(t) for _, t in ln) for ln in lines), default=1)) + 1)
+
+    # -- layout: a floating box over the footer (takes no layout rows; the prompt does not move)
+    def _build_tui_layout_children(self, **kw) -> list:
+        children = super()._build_tui_layout_children(**kw)
         try:
-            from prompt_toolkit.layout import Window, WindowAlign
+            from prompt_toolkit.layout import FloatContainer, Float, Window
             from prompt_toolkit.layout.controls import FormattedTextControl
+            from hermes_cli.cli_footer_split import FooterSplit
             self._rec_init()
-            widget = Window(FormattedTextControl(self._rec_fragments), height=self._rec_height,
-                            align=WindowAlign.RIGHT, wrap_lines=False)
-            return [widget, *extra]
+            box = Window(FormattedTextControl(self._rec_fragments), height=self._rec_height, width=self._rec_width,
+                         wrap_lines=False, style=BOX_STYLE)
+            return [FloatContainer(content=FooterSplit(children), floats=[Float(content=box, top=0, right=0)])]
         except Exception:        # a broken panel must never take the CLI down
-            return extra
+            return children
 
     def _register_extra_tui_keybindings(self, kb, *, input_area) -> None:
         super()._register_extra_tui_keybindings(kb, input_area=input_area)
@@ -440,29 +457,28 @@ class CLIRecognitionPanelMixin:
         # F8 is swallowed by some terminals/multiplexers; Alt+M (Esc then m) is the portable fallback.
         kb.add("f8", filter=idle)(lambda event: self._rec_cycle_mode())
         kb.add("escape", "m", filter=idle)(lambda event: self._rec_cycle_mode())
-        kb.add("f9", filter=idle)(lambda event: self._rec_next_event())
+        kb.add("f9", filter=idle)(lambda event: self._rec_open_expanded())
+        kb.add("escape", "e", filter=idle)(lambda event: self._rec_open_expanded())
 
     # -- actions
-    def _rec_set_mode(self, mode: str) -> None:
-        self._rec_init()
-        self._rec_mode = mode
-        save_mode(mode)
+    def _rec_invalidate(self) -> None:
         invalidate = getattr(self, "_invalidate", None)
         if callable(invalidate):
             invalidate(min_interval=0.0)
 
+    def _rec_set_mode(self, mode: str) -> None:
+        """compact / hidden are resting modes (saved per profile); expanded opens the popup."""
+        self._rec_init()
+        if mode == "expanded":
+            self._rec_open_expanded()
+            return
+        self._rec_mode = mode if mode in ("compact", "hidden") else "compact"
+        save_mode(self._rec_mode)
+        self._rec_invalidate()
+
     def _rec_cycle_mode(self) -> None:
         self._rec_init()
-        self._rec_set_mode(MODES[(MODES.index(self._rec_mode) + 1) % len(MODES)])
-
-    def _rec_next_event(self) -> None:
-        self._rec_init()
-        n = len(self._rec_snap.get("events", []))
-        if n:
-            self._rec_selected = (self._rec_selected + 1) % n
-            invalidate = getattr(self, "_invalidate", None)
-            if callable(invalidate):
-                invalidate(min_interval=0.0)
+        self._rec_set_mode("hidden" if self._rec_mode == "compact" else "compact")
 
     def _rec_mark(self, verdict: str) -> str:
         events = self._rec_snap.get("events", [])
@@ -473,22 +489,94 @@ class CLIRecognitionPanelMixin:
         event["verdict"] = verdict          # optimistic display; the next poll shows the stored value
         return f"event #{event['id']}: {verdict or 'cleared'}"
 
+    def _rec_open_expanded(self) -> None:
+        """Full-screen detail popup (same pattern as the subagent monitor). Esc/q closes; ↑↓ select; u/i/c review."""
+        self._rec_init()
+        if getattr(self, "_rec_popup_open", False):
+            return
+        import asyncio
+
+        from prompt_toolkit.application import Application, in_terminal
+        from prompt_toolkit.key_binding import KeyBindings
+        from prompt_toolkit.layout import Layout, Window
+        from prompt_toolkit.layout.controls import FormattedTextControl
+
+        def body():
+            cols, rows = self._rec_size()
+            lines = render_lines(self._rec_snap, "expanded", max(cols, MIN_COLS_EXPANDED), rows, self._rec_sub(),
+                                 self._rec_selected, coverage=self._rec_coverage, width=min(max(cols - 2, 60), 110))
+            lines = lines + [[(f"fg:{GREY}", "")], [(f"fg:{GREY}", " ↑/↓ select   u useful   i irrelevant   c clear   Esc/q close")]]
+            out: list = []
+            for n, line in enumerate(lines):
+                out.extend(([("", "\n")] if n else []) + [("", " ")] + list(line))
+            return out
+
+        kb = KeyBindings()
+        n_events = lambda: len(self._rec_snap.get("events", []))
+
+        @kb.add("up")
+        @kb.add("k")
+        def _(event):
+            self._rec_selected = max(0, self._rec_selected - 1)
+
+        @kb.add("down")
+        @kb.add("j")
+        def _(event):
+            self._rec_selected = min(max(0, n_events() - 1), self._rec_selected + 1)
+
+        @kb.add("u")
+        def _(event):
+            self._rec_mark("useful")
+
+        @kb.add("i")
+        def _(event):
+            self._rec_mark("irrelevant")
+
+        @kb.add("c")
+        def _(event):
+            self._rec_mark("")
+
+        @kb.add("escape", eager=True)
+        @kb.add("q")
+        @kb.add("c-c")
+        def _(event):
+            event.app.exit()
+
+        async def run():
+            self._rec_popup_open = True
+            try:
+                async with in_terminal():
+                    app = Application(layout=Layout(Window(FormattedTextControl(body), wrap_lines=False, style=BOX_STYLE)),
+                                      key_bindings=kb, full_screen=True, mouse_support=False, refresh_interval=0.5)
+                    await app.run_async()
+            finally:
+                self._rec_popup_open = False
+                self._rec_invalidate()
+
+        try:
+            asyncio.get_running_loop().create_task(run())
+        except RuntimeError:
+            self._rec_popup_open = False
+
     def _handle_recpanel_command(self, cmd: str) -> None:
-        """/recpanel [compact|expanded|hidden|toggle|next|useful|irrelevant|clear]"""
+        """/recpanel [compact|hidden|expanded|toggle|useful|irrelevant|clear]"""
         self._rec_init()
         arg = (cmd.split(None, 1)[1].strip().lower() if len(cmd.split(None, 1)) > 1 else "toggle")
-        if arg in MODES:
-            self._rec_set_mode(arg); msg = f"recognition panel: {arg}"
+        if arg in ("compact", "hidden"):
+            self._rec_set_mode(arg)
+            msg = f"recognition panel: {arg}"
+        elif arg == "expanded":
+            self._rec_open_expanded()
+            msg = "recognition panel: expanded view (Esc to close)"
         elif arg == "toggle":
-            self._rec_cycle_mode(); msg = f"recognition panel: {self._rec_mode}"
-        elif arg == "next":
-            self._rec_next_event(); msg = "next event"
+            self._rec_cycle_mode()
+            msg = f"recognition panel: {self._rec_mode}"
         elif arg in ("useful", "irrelevant"):
             msg = self._rec_mark(arg)
         elif arg == "clear":
             msg = self._rec_mark("")
         else:
-            msg = "usage: /recpanel [compact|expanded|hidden|toggle|next|useful|irrelevant|clear]"
+            msg = "usage: /recpanel [compact|hidden|expanded|toggle|useful|irrelevant|clear]"
         try:
             from cli import _cprint
             _cprint(msg)

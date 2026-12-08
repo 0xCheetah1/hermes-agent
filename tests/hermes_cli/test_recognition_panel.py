@@ -67,11 +67,11 @@ def text_of(lines):
 def test_compact_panel_size_and_contents(tmp_path):
     db = make_db(tmp_path / "r.sqlite", [row(vec=0.62), row("s1", "injected_cached")])
     lines = P.render_lines(P.read_snapshot(db, "s1", "naruto"), "compact", 120, 40, (False, ""))
-    assert 6 <= len(lines) <= 10
+    assert len(lines) == 3                                   # floats over the footer's top three rows
     widths = {sum(len(t) for _, t in l) for l in lines}
     assert max(widths) <= P.COMPACT_W + 2
     txt = text_of(lines)
-    assert "0.62" in txt and "hints" in txt and "subcon idle" in txt and "latency" in txt
+    assert "0.62" in txt and "hints" in txt and "subcon idle" in txt and "150ms" in txt
 
 
 def test_no_telemetry_shows_dashes_not_numbers(tmp_path):
@@ -98,11 +98,11 @@ def test_expanded_lists_events_source_and_hint(tmp_path):
 
 
 def test_mode_is_remembered_per_profile(tmp_path, monkeypatch):
-    for name, mode in (("naruto", "expanded"), ("madara", "hidden")):
+    for name, mode in (("naruto", "compact"), ("madara", "hidden")):
         home = tmp_path / name; home.mkdir()
         monkeypatch.setattr(P, "prefs_path", lambda h=home: h / "recognition_panel.json")
         P.save_mode(mode)
-    for name, mode in (("naruto", "expanded"), ("madara", "hidden")):
+    for name, mode in (("naruto", "compact"), ("madara", "hidden")):
         monkeypatch.setattr(P, "prefs_path", lambda h=tmp_path / name: h / "recognition_panel.json")
         assert P.load_mode() == mode
     monkeypatch.setattr(P, "prefs_path", lambda: tmp_path / "fresh" / "recognition_panel.json")
@@ -132,7 +132,9 @@ def test_rendering_does_no_database_io(tmp_path, monkeypatch):
 
 
 class _Base:
-    def _get_extra_tui_widgets(self): return ["existing"]
+    def _build_tui_layout_children(self, **kw):
+        from prompt_toolkit.layout import Window
+        return [Window(height=1)]
     def _register_extra_tui_keybindings(self, kb, *, input_area): kb.setdefault("base", True)
 
 
@@ -141,13 +143,25 @@ class _Cli(P.CLIRecognitionPanelMixin, _Base):
     session_id = "s1"
 
 
-def test_mixin_adds_widget_keeps_existing_and_cycles_mode(tmp_path, monkeypatch):
+def test_panel_is_a_float_over_the_footer_not_a_layout_row(tmp_path, monkeypatch):
+    from prompt_toolkit.layout import FloatContainer
     monkeypatch.setattr(P, "prefs_path", lambda: tmp_path / "p.json")
     cli = _Cli()
-    widgets = cli._get_extra_tui_widgets()
-    assert widgets[-1] == "existing" and len(widgets) == 2
-    cli._rec_set_mode("compact")
-    cli._rec_cycle_mode(); assert cli._rec_mode == "expanded"
+    children = cli._build_tui_layout_children()
+    assert len(children) == 1 and isinstance(children[0], FloatContainer)     # existing footer wrapped, nothing added to it
+    assert len(children[0].floats) == 1                                      # the overlay box
+
+
+def test_resting_modes_toggle_and_expanded_is_not_persisted(tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "prefs_path", lambda: tmp_path / "p.json")
+    cli = _Cli()
+    cli._rec_init()
+    opened = []
+    cli._rec_open_expanded = lambda: opened.append(1)
     cli._rec_cycle_mode(); assert cli._rec_mode == "hidden"
-    assert json.loads((tmp_path / "p.json").read_text())["mode"] == "hidden"
-    cli._handle_recpanel_command("/recpanel compact"); assert cli._rec_mode == "compact"
+    cli._rec_cycle_mode(); assert cli._rec_mode == "compact"
+    cli._handle_recpanel_command("/recpanel expanded")
+    assert opened and cli._rec_mode == "compact"
+    assert json.loads((tmp_path / "p.json").read_text())["mode"] == "compact"
+    (tmp_path / "p.json").write_text(json.dumps({"mode": "expanded"}))
+    assert P.load_mode() == "compact"                                        # old saved value maps to compact
