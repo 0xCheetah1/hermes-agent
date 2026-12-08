@@ -130,6 +130,8 @@ function Card({ t }: { t: Theme }) {
   const counts = snap.counts
   const sim = snap.lastScore
   const bg = cardBg(t)
+  const hintEv = snap.events.find(e => ['injected', 'injected_cached', 'doc_fallback'].includes(e.decision))
+  const lastHint = hintEv ? hintEv.concept || hintEv.doc.split('/').pop() || '' : ''
 
   return (
     <Box
@@ -159,6 +161,12 @@ function Card({ t }: { t: Theme }) {
               <Text color={t.color.text}>{snap.delivered}</Text>
               {snap.cached ? <Text color={t.color.muted}> ({snap.cached} cached)</Text> : null}
             </Text>
+            {lastHint ? (
+              <Text wrap="truncate-end">
+                <Text color={t.color.ok}>💡 </Text>
+                <Text color={t.color.text}>{lastHint}</Text>
+              </Text>
+            ) : null}
             <Text wrap="truncate-end">
               <Text color={t.color.muted}>subcon </Text>
               <Text color={feed.sub.active ? t.color.warn : t.color.text}>{subLabel(feed)}</Text>
@@ -261,7 +269,10 @@ function Detail({ cols, rows, selected, t }: { cols: number; rows: number; selec
 
             return (
               <Text inverse={idx === selected} key={e.id} wrap="truncate-end">
-                <Text color={mc}>{mark} </Text>
+                <Text color={mc}>
+                  {mark}
+                  {['injected', 'injected_cached', 'doc_fallback'].includes(e.decision) ? '💡' : ' '}
+                </Text>
                 {fit(
                   `${idx === selected ? '▸' : ' '}${clock(e.ts)} ${e.decision.slice(0, 15).padEnd(15)} ${e.sim ? e.sim.toFixed(2) : ' — '} ${e.tool}`,
                   inner - 2
