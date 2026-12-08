@@ -1,7 +1,13 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
 import { Ansi, Box, NoSelect, Text } from '@hermes/ink'
 import { hasAnsi, sanitizeAnsiForRender, stripAnsi } from '@hermes/shared/ansi'
+import { useStore } from '@nanostores/react'
 import { memo, useState } from 'react'
 
+import { $uiState } from '../app/uiStore.js'
 import { TERMUX_TUI_MODE } from '../config/env.js'
 import { LONG_MSG } from '../config/limits.js'
 import { hasLeadGap } from '../domain/blockLayout.js'
@@ -25,6 +31,56 @@ import { TodoPanel } from './todoPanel.js'
 
 // Collapse threshold for long system messages (system prompt etc.)
 const SYSTEM_COLLAPSE_CHARS = 400
+
+// Profile aliases from the wrapper scripts: `shikamaru` → default, `naruto` → naruto,
+// etc. Scanned once at module load (small scripts only) so the transcript header can
+// say which profile is actually answering, independent of the active skin.
+const PROFILE_ALIASES: Record<string, string> = (() => {
+  const out: Record<string, string> = {}
+  const dir = process.env.HERMES_WRAPPER_DIR || join(homedir(), '.local/bin')
+
+  try {
+    for (const name of readdirSync(dir).sort()) {
+      const file = join(dir, name)
+      let content = ''
+
+      try {
+        const stat = statSync(file)
+
+        if (!stat.isFile() || stat.size > 65_536) {
+          continue
+        }
+
+        content = readFileSync(file, 'utf8')
+      } catch {
+        continue
+      }
+
+      const direct = content.match(/hermes\s+-p\s+([\w.-]+)/)
+
+      if (direct) {
+        out[direct[1]!] ??= name
+
+        continue
+      }
+
+      const launch = content.match(/agent-launch\.sh\s+(hermes|[\w.-]+)/)
+
+      if (launch) {
+        out[launch[1] === 'hermes' ? 'default' : launch[1]!] ??= name
+      }
+    }
+  } catch {
+    // No wrapper dir: fall back to the profile name.
+  }
+
+  return out
+})()
+
+// Injected completion notices (background process / async delegation) arrive as user
+// rows carrying the whole command + output tail. Render them as one collapsible line.
+const isSyntheticNotice = (msg: Msg): boolean =>
+  msg.role === 'user' && /^\[(IMPORTANT: Background process |ASYNC )/.test(msg.text)
 
 // `display.timestamps` label — same HH:MM shape the classic CLI's default
 // `display.timestamp_format` ("%H:%M") produces on its message labels, so
@@ -63,6 +119,9 @@ export const MessageLine = memo(function MessageLine({
   tools = []
 }: MessageLineProps) {
   const T = useT().chatBits.messageLine
+  const profileName = useStore($uiState).info?.profile_name?.trim()
+  const profileLabel = (profileName && (PROFILE_ALIASES[profileName] || profileName)) || 'default'
+  const agentName = profileLabel.toUpperCase()
 
   // Per-section overrides win over the global mode, so resolve each section
   // we might consume here once and gate visibility on the *content-bearing*
@@ -87,6 +146,7 @@ export const MessageLine = memo(function MessageLine({
   // Collapse toggle for long system messages
   const systemIsLong = msg.role === 'system' && msg.text.length > SYSTEM_COLLAPSE_CHARS
   const [systemOpen, setSystemOpen] = useState(false)
+  const [noticeOpen, setNoticeOpen] = useState(false)
 
   if (msg.kind === 'trail' && msg.todos?.length) {
     return (
@@ -177,11 +237,32 @@ export const MessageLine = memo(function MessageLine({
   const showDetails =
     (toolsMode !== 'hidden' && Boolean(msg.tools?.length)) || (thinkingMode !== 'hidden' && Boolean(thinking))
 
-  const showResponseSeparator = shouldShowResponseSeparator(msg, showDetails)
-
   const content = (() => {
     if (msg.kind === 'slash') {
       return <Text color={t.color.muted}>{msg.text}</Text>
+    }
+
+    // Injected completion notices arrive as user rows carrying the whole command and
+    // output tail — collapse them to a one-line preview with a click-to-expand toggle.
+    if (isSyntheticNotice(msg)) {
+      const firstLine = (msg.text.split('\n')[0] ?? '').trim()
+      const preview = firstLine.length > 110 ? `${firstLine.slice(0, 110)}…` : firstLine
+
+      return (
+        <Box flexDirection="column">
+          <Box onClick={() => setNoticeOpen(v => !v)}>
+            <Text color={t.color.muted}>
+              {noticeOpen ? '▾ ' : '▸ '}
+              {preview}
+            </Text>
+            <Text color={t.color.muted} dimColor>
+              {' '}
+              ({msg.text.length.toLocaleString()} chars)
+            </Text>
+          </Box>
+          {noticeOpen && <Text color={t.color.muted}>{msg.text}</Text>}
+        </Box>
+      )
     }
 
     // ── `/usage` gauge row: one line with a `[||||    ]` bar, colored like the
@@ -233,7 +314,7 @@ export const MessageLine = memo(function MessageLine({
       const [head, ...rest] = userDisplay(msg.text).split('[long message]')
 
       return (
-        <Text color={body} inverse={selected}>
+        <Text backgroundColor={selected ? undefined : t.color.selectionBg} color={body} inverse={selected}>
           {head}
           <Text color={t.color.muted} dimColor>
             {T.longMessage}
@@ -250,7 +331,10 @@ export const MessageLine = memo(function MessageLine({
       const segments = splitComposerHighlights(msg.text)
 
       return (
-        <Text {...(body ? { color: body } : {})} inverse={selected}>
+        <Text
+          {...(body ? { color: body } : {})}
+          {...(selected ? { inverse: true } : { backgroundColor: t.color.selectionBg })}
+        >
           {segments.map((segment, i) =>
             segment.ref ? (
               <Text color={t.color.accent} key={i}>
@@ -297,13 +381,11 @@ export const MessageLine = memo(function MessageLine({
         </Box>
       )}
 
-      {showResponseSeparator && (
-        <Box marginBottom={1}>
-          <NoSelect flexShrink={0} fromLeftEdge width={gutterWidth}>
-            <Text color={t.color.border}>└─ </Text>
-          </NoSelect>
-          <Text color={t.color.muted} dim>
-            {T.response}
+      {msg.role === 'assistant' && !msg.kind && /\S/.test(msg.text) && (
+        <Box flexDirection="column" marginBottom={1}>
+          <Text color={t.color.accent}>{'─'.repeat(Math.max(20, cols - 4))}</Text>
+          <Text bold color={t.color.accent}>
+            {t.brand.icon} {agentName}
           </Text>
         </Box>
       )}
@@ -322,7 +404,7 @@ export const MessageLine = memo(function MessageLine({
       <Box>
         <NoSelect flexShrink={0} fromLeftEdge width={gutterWidth}>
           <Text bold={msg.role === 'user'} color={prefix} inverse={selected}>
-            {glyph}{' '}
+            {isSyntheticNotice(msg) ? '·' : glyph}{' '}
           </Text>
         </NoSelect>
 
@@ -336,6 +418,12 @@ export const MessageLine = memo(function MessageLine({
         t={t}
         width={transcriptBodyWidth(cols, msg.role, t.brand.prompt, TERMUX_TUI_MODE)}
       />
+
+      {msg.role === 'assistant' && !msg.kind && /\S/.test(msg.text) && (
+        <Box marginTop={1}>
+          <Text color={t.color.accent}>{'─'.repeat(Math.max(20, cols - 4))}</Text>
+        </Box>
+      )}
     </Box>
   )
 })
