@@ -27,6 +27,7 @@ import {
 import { PerfPane } from '../lib/perfPane.js'
 import { composerPromptText } from '../lib/prompt.js'
 import { sessionLabel } from '../lib/sessionLabel.js'
+import { RecognitionPane } from '../sdk/apps/recognition.js'
 import { ActiveWidgetSlot, AmbientDock, AmbientRail, useAmbientRailWidth } from '../sdk/host.js'
 
 import { AgentsOverlay } from './agentsOverlay.js'
@@ -720,6 +721,7 @@ export const AppLayout = memo(function AppLayout({
         )}
 
         {!overlay.agents && !NATIVE_MODE && <PetPane />}
+        {!overlay.agents && !NATIVE_MODE && <RecognitionPane t={ui.theme} />}
       </Box>
 
       <ActiveWidgetSlot />

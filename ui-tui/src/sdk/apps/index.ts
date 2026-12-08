@@ -9,6 +9,6 @@ watchUserWidgets()
 export { dialogTestApp } from './dialogTest.js'
 export { gridTestApp } from './gridTest.js'
 export { GRID_STREAM_COUNT, type GridTestState } from './gridTestState.js'
-export { recognitionCardApp, recognitionDetailApp, recognitionIconApp } from './recognition.js'
+export { recognitionDetailApp } from './recognition.js'
 export { tickerApp, type TickerState } from './ticker.js'
 export { weatherApp, type WeatherState } from './weather.js'

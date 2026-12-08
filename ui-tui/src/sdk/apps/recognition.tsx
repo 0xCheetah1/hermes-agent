@@ -1,15 +1,13 @@
 import { Box, Text } from '@hermes/ink'
-import { mix } from '@hermes/shared/color'
 import { useStore } from '@nanostores/react'
 import { atom } from 'nanostores'
 import { useEffect } from 'react'
 
 import { useGateway } from '../../app/gatewayContext.js'
-import { $overlayState, patchOverlayState } from '../../app/overlayStore.js'
 import { $uiState } from '../../app/uiStore.js'
 import { Overlay } from '../../components/overlay.js'
 import type { Theme } from '../../theme.js'
-import { launchWidget, openWidget } from '../host.js'
+import { openWidget } from '../host.js'
 import { defineWidgetApp } from '../registry.js'
 import { isCtrl } from '../types.js'
 
@@ -36,12 +34,14 @@ import {
 /**
  * Recognition observability panel.
  *
- *   /recognition          compact card pinned top-right (a RESERVED rail: the transcript reflows beside it, nothing is covered)
+ *   /recognition          compact card floating top-right (an OVERLAY: drawn over the transcript, reserves no columns)
  *   /recognition-icon     tiny brain icon in the same corner
  *   /recognition-detail   full detail: recent events, sources, hints, latency, coverage, manual useful/irrelevant marks
  *
- * Click the card header to shrink to the icon, the body (or the icon) to open the detail view. Every figure is a row the recognition
- * plugin wrote to runtime.sqlite; similarity is cosine similarity, never accuracy. Display-only: closing it changes nothing about
+ * Mounted the same way the Petdex mascot is (`PetPane` in appLayout.tsx): a `position="absolute"` pane that paints over
+ * whatever transcript rows are underneath it, rather than an ambient rail that reserves a column. Click the card header to
+ * shrink to the icon, the body (or the icon) to open the detail view. Every figure is a row the recognition plugin wrote to
+ * runtime.sqlite; similarity is cosine similarity, never accuracy. Display-only: closing it changes nothing about
  * recognition, the subconscious or the inline hints. No LLM calls; reads are small, read-only and happen in this process.
  */
 
@@ -116,26 +116,23 @@ function useFeed() {
 const stateColor = (t: Theme, s: BrainState) =>
   ({ green: t.color.ok, grey: t.color.muted, red: t.color.error, yellow: t.color.warn })[s]
 
-const cardBg = (t: Theme) => mix(t.color.statusBg, t.color.accent, 0.1)
-
 function subLabel(feed: Feed): string {
   return feed.sub.active ? feed.sub.state || 'working' : 'idle'
 }
 
-function Card({ t }: { t: Theme }) {
+function Card({ onIcon, t }: { onIcon: () => void; t: Theme }) {
   const feed = useFeed()
   const { snap } = feed
   const state = brainState(snap, feed.sub.active)
   const color = stateColor(t, state)
   const counts = snap.counts
   const sim = snap.lastScore
-  const bg = cardBg(t)
   const hintEv = snap.events.find(e => ['injected', 'injected_cached', 'doc_fallback'].includes(e.decision))
   const lastHint = hintEv ? hintEv.concept || hintEv.doc.split('/').pop() || '' : ''
 
   return (
     <Box
-      backgroundColor={bg}
+      backgroundColor={t.color.statusBg}
       borderColor={color}
       borderStyle="round"
       flexDirection="column"
@@ -143,7 +140,7 @@ function Card({ t }: { t: Theme }) {
       paddingX={1}
       width={CARD_W}
     >
-      <Box onClick={() => launchWidget('recognition-icon')}>
+      <Box onClick={onIcon}>
         <Text bold color={color} wrap="truncate-end">
           🧠 Recognition ● {STATE_WORD[state]}
         </Text>
@@ -190,12 +187,12 @@ function Card({ t }: { t: Theme }) {
   )
 }
 
-function Icon({ t }: { t: Theme }) {
+function Icon({ onCard, t }: { onCard: () => void; t: Theme }) {
   const feed = useFeed()
   const state = brainState(feed.snap, feed.sub.active)
 
   return (
-    <Box backgroundColor={cardBg(t)} onClick={() => launchWidget('recognition')} opaque paddingX={1} width={ICON_W}>
+    <Box backgroundColor={t.color.statusBg} onClick={onCard} opaque paddingX={1} width={ICON_W}>
       <Text color={stateColor(t, state)}>🧠 ●</Text>
     </Box>
   )
@@ -226,7 +223,7 @@ function Detail({ cols, rows, selected, t }: { cols: number; rows: number; selec
   return (
     <Overlay backdrop zone="center">
       <Box
-        backgroundColor={cardBg(t)}
+        backgroundColor={t.color.statusBg}
         borderColor={color}
         borderStyle="round"
         flexDirection="column"
@@ -309,41 +306,6 @@ function Detail({ cols, rows, selected, t }: { cols: number; rows: number; selec
   )
 }
 
-// ── apps ───────────────────────────────────────────────────────────────────────────────────────
-
-const dropAmbient = (...ids: string[]) =>
-  patchOverlayState({ ambient: $overlayState.get().ambient.filter(a => !ids.includes(a.appId)) })
-
-export const recognitionCardApp = defineWidgetApp<{ at: number }>({
-  help: 'recognition panel: compact card, top-right (toggles); click header → icon, body → detail',
-  id: 'recognition',
-  init() {
-    dropAmbient('recognition-icon')
-
-    return { at: Date.now() }
-  },
-  mode: 'ambient',
-  reduce: (state, { ch, key }) => (key.escape || ch === 'q' || isCtrl(key, ch, 'c') ? null : state),
-  render: ({ t }) => <Card t={t} />,
-  width: CARD_W + 2,
-  zone: 'top-right'
-})
-
-export const recognitionIconApp = defineWidgetApp<{ at: number }>({
-  help: 'recognition panel: tiny brain icon, top-right (toggles); click → card',
-  id: 'recognition-icon',
-  init() {
-    dropAmbient('recognition')
-
-    return { at: Date.now() }
-  },
-  mode: 'ambient',
-  reduce: (state, { ch, key }) => (key.escape || ch === 'q' || isCtrl(key, ch, 'c') ? null : state),
-  render: ({ t }) => <Icon t={t} />,
-  width: ICON_W + 2,
-  zone: 'top-right'
-})
-
 const markSelected = (selected: number, verdict: Verdict) => {
   const feed = $recFeed.get()
   const ev = feed.snap.events[selected]
@@ -387,41 +349,42 @@ export const recognitionDetailApp = defineWidgetApp<DetailState>({
   usage: 'usage: /recognition-detail'
 })
 
-// ── startup: restore the saved mode, follow the terminal width, remember user changes ─────────────
+// ── floating pane: mounted like PetPane (position="absolute", top-right; no AmbientRail, no reserved column) ─────
+
+export const $recVisualMode = atom<PanelMode>('off')
 
 const enabled = () => process.env.HERMES_RECOGNITION_PANEL !== '0'
 const termCols = () => process.stdout?.columns ?? 120
 
 let userMode: PanelMode = 'compact'
-let applying = false
 
-const activeMode = (): PanelMode => {
-  const ids = $overlayState.get().ambient.map(a => a.appId)
-
-  return ids.includes('recognition') ? 'compact' : ids.includes('recognition-icon') ? 'icon' : 'off'
+/** What the user asked for, collapsing the card to the icon on narrow terminals (never saved). */
+function effectiveMode(): PanelMode {
+  return userMode === 'compact' && termCols() < NARROW_COLS ? 'icon' : userMode
 }
 
-/** Make the screen match the user's mode, collapsing the card to the icon on narrow terminals (never saved). */
 function applyMode(): void {
-  const want: PanelMode = userMode === 'compact' && termCols() < NARROW_COLS ? 'icon' : userMode
+  $recVisualMode.set(effectiveMode())
+}
 
-  if (want === activeMode()) {
-    return
-  }
+/** Set + persist the user's chosen mode (distinct from the narrow-terminal auto-swap, which is never saved). */
+function setUserMode(mode: PanelMode): void {
+  userMode = mode
+  saveMode(userMode)
+  applyMode()
+}
 
-  applying = true
+const showCard = () => setUserMode('compact')
+const showIcon = () => setUserMode('icon')
 
-  try {
-    if (want === 'compact') {
-      launchWidget('recognition')
-    } else if (want === 'icon') {
-      launchWidget('recognition-icon')
-    } else {
-      dropAmbient('recognition', 'recognition-icon')
-    }
-  } finally {
-    applying = false
-  }
+/** For the /recognition slash command: off->compact, anything else (including icon)->off. */
+export function toggleRecognitionCard(): void {
+  setUserMode(userMode === 'compact' ? 'off' : 'compact')
+}
+
+/** For the /recognition-icon slash command: off->icon, anything else (including compact)->off. */
+export function toggleRecognitionIcon(): void {
+  setUserMode(userMode === 'icon' ? 'off' : 'icon')
 }
 
 let started = false
@@ -442,25 +405,24 @@ export function startRecognitionPanel(): void {
 
     stop()
     applyMode()
-    $overlayState.subscribe(() => {
-      if (applying) {
-        return
-      }
-
-      const now = activeMode()
-
-      // A user toggle (slash command / click) changes the mode; an automatic narrow-terminal swap does not.
-      if (now !== 'off' || userMode !== 'off') {
-        const narrowSwap = userMode === 'compact' && now === 'icon' && termCols() < NARROW_COLS
-
-        if (now !== userMode && !narrowSwap) {
-          userMode = now
-          saveMode(userMode)
-        }
-      }
-    })
     process.stdout?.on?.('resize', () => applyMode())
   })
 }
 
 startRecognitionPanel()
+
+/** Mounted once in appLayout.tsx next to `<PetPane />`: a floating overlay painted over the transcript's top-right corner,
+ *  not a reserved rail — scrolling, resizing and the transcript's own text are unaffected underneath it. */
+export function RecognitionPane({ t }: { t: Theme }) {
+  const mode = useStore($recVisualMode)
+
+  if (mode === 'off') {
+    return null
+  }
+
+  return (
+    <Box position="absolute" right={1} top={0}>
+      {mode === 'icon' ? <Icon onCard={showCard} t={t} /> : <Card onIcon={showIcon} t={t} />}
+    </Box>
+  )
+}
