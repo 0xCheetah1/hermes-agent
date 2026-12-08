@@ -27,6 +27,7 @@ import {
   saveMode,
   STATE_WORD,
   subconsciousActive,
+  type SubconsciousOutcome,
   type Verdict,
   writeFeedback
 } from './recognitionData.js'
@@ -54,10 +55,13 @@ const POLL_MS = 1500
 
 interface Feed {
   snap: RecSnapshot
-  sub: { active: boolean; state: string }
+  sub: { active: boolean; outcome: SubconsciousOutcome; state: string }
 }
 
-export const $recFeed = atom<Feed>({ snap: emptySnapshot('starting'), sub: { active: false, state: '' } })
+export const $recFeed = atom<Feed>({
+  snap: emptySnapshot('starting'),
+  sub: { active: false, outcome: null, state: '' }
+})
 
 const sessionKey = () => {
   const ui = $uiState.get()
@@ -87,7 +91,18 @@ function useFeed() {
       const onEvent = (ev: { payload?: { state?: string }; type?: string }) => {
         if (ev?.type === 'plugin.subconscious.status') {
           const state = String(ev.payload?.state ?? '')
-          $recFeed.set({ ...$recFeed.get(), sub: { active: subconsciousActive(state), state } })
+            .trim()
+            .toLowerCase()
+
+          const feed = $recFeed.get()
+          // The subconscious's result is sticky (no decay): 'insight' means it found something worth surfacing,
+          // anything else terminal (silent/failed/cancelled) means it ran and came up empty. Only a terminal state
+          // updates the outcome — started/exploring just flip `active`, leaving the previous outcome in place until
+          // this run finishes (brainState shows yellow while active regardless, so it isn't visible meanwhile anyway).
+          const outcome: SubconsciousOutcome =
+            state === 'insight' ? 'found' : subconsciousActive(state) ? feed.sub.outcome : 'empty'
+
+          $recFeed.set({ ...feed, sub: { active: subconsciousActive(state), outcome, state } })
         }
       }
 
@@ -114,7 +129,7 @@ function useFeed() {
 // ── presentation ───────────────────────────────────────────────────────────────────────────────
 
 const stateColor = (t: Theme, s: BrainState) =>
-  ({ green: t.color.ok, grey: t.color.muted, red: t.color.error, yellow: t.color.warn })[s]
+  ({ green: t.color.ok, grey: t.color.muted, quiet: t.color.muted, red: t.color.error, yellow: t.color.warn })[s]
 
 function subLabel(feed: Feed): string {
   return feed.sub.active ? feed.sub.state || 'working' : 'idle'
@@ -127,7 +142,7 @@ const paneBg = (t: Theme) => terminalBackgroundHex() ?? t.color.statusBg
 function Card({ onIcon, t }: { onIcon: () => void; t: Theme }) {
   const feed = useFeed()
   const { snap } = feed
-  const state = brainState(snap, feed.sub.active)
+  const state = brainState(snap, feed.sub)
   const color = stateColor(t, state)
   const counts = snap.counts
   const sim = snap.lastScore
@@ -193,7 +208,7 @@ function Card({ onIcon, t }: { onIcon: () => void; t: Theme }) {
 
 function Icon({ onCard, t }: { onCard: () => void; t: Theme }) {
   const feed = useFeed()
-  const state = brainState(feed.snap, feed.sub.active)
+  const state = brainState(feed.snap, feed.sub)
 
   return (
     <Box backgroundColor={paneBg(t)} onClick={onCard} opaque paddingX={1} width={ICON_W}>
@@ -211,7 +226,7 @@ const clock = (ts: number) => (ts ? new Date(ts * 1000).toTimeString().slice(0, 
 function Detail({ cols, rows, selected, t }: { cols: number; rows: number; selected: number; t: Theme }) {
   const feed = useFeed()
   const { snap } = feed
-  const state = brainState(snap, feed.sub.active)
+  const state = brainState(snap, feed.sub)
   const color = stateColor(t, state)
   const width = Math.min(104, Math.max(60, cols - 6))
   const inner = width - 4

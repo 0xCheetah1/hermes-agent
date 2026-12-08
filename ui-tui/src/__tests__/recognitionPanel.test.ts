@@ -125,20 +125,31 @@ describe('brain icon state', () => {
     return s
   }
 
+  const idle = { active: false, outcome: null } as const
+  const working = { active: true, outcome: null } as const
+
   it.each([
-    ['injected', 100, false, 'grey'],
-    ['injected', 2, false, 'green'],
-    ['injected', 2, true, 'yellow'],
-    ['error', 3, true, 'red'],
-    ['timeout', 3, false, 'red'],
-    ['error', 100, false, 'grey']
-  ] as const)('%s %ss subconscious=%s -> %s', (decision, age, sub, expected) => {
+    ['injected', 100, idle, 'grey'],
+    ['injected', 2, idle, 'green'],
+    ['injected', 2, working, 'yellow'],
+    ['error', 3, working, 'red'],
+    ['timeout', 3, idle, 'red'],
+    ['error', 100, idle, 'grey']
+  ] as const)('%s %ss subconscious=%o -> %s', (decision, age, sub, expected) => {
     expect(brainState(at(decision, age), sub)).toBe(expected)
   })
 
   it('turns red when telemetry is unreadable but not when it simply does not exist yet', () => {
-    expect(brainState(emptySnapshot('SqliteError: disk image is malformed'), false)).toBe('red')
-    expect(brainState(emptySnapshot('no runtime.sqlite yet'), false)).toBe('grey')
+    expect(brainState(emptySnapshot('SqliteError: disk image is malformed'), idle)).toBe('red')
+    expect(brainState(emptySnapshot('no runtime.sqlite yet'), idle)).toBe('grey')
+  })
+
+  it('holds the subconscious result (no decay) until the next run, outranking a stale plain hint', () => {
+    const stale = at('injected', 999) // long past GREEN_FOR_S, so a plain hint alone would read grey
+
+    expect(brainState(stale, { active: false, outcome: 'found' })).toBe('green')
+    expect(brainState(stale, { active: false, outcome: 'empty' })).toBe('quiet')
+    expect(brainState(stale, { active: true, outcome: 'found' })).toBe('yellow') // active still wins while it reruns
   })
 
   it('follows the subconscious lifecycle events', () => {

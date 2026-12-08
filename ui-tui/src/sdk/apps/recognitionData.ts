@@ -14,7 +14,8 @@ export const DELIVERED = ['injected', 'injected_cached', 'doc_fallback']
 export const GREEN_FOR_S = 8
 export const RED_FOR_S = 30
 
-export type BrainState = 'green' | 'grey' | 'red' | 'yellow'
+export type BrainState = 'green' | 'grey' | 'quiet' | 'red' | 'yellow'
+export type SubconsciousOutcome = 'empty' | 'found' | null
 export type PanelMode = 'compact' | 'icon' | 'off'
 export type Verdict = '' | 'irrelevant' | 'useful'
 
@@ -320,8 +321,18 @@ export function coverage(): [number, number] | null {
 
 // ── state logic (pure) ───────────────────────────────────────────────────────────────────────────
 
-/** grey idle - green a hint was delivered recently - yellow subconscious processing - red a timeout/error or unreadable telemetry. */
-export function brainState(snap: RecSnapshot, subconsciousActive: boolean, now = Date.now() / 1000): BrainState {
+/** grey idle - green the subconscious found something (or a hint was just delivered) - quiet the subconscious ran and
+ *  found nothing - yellow subconscious processing - red a timeout/error or unreadable telemetry.
+ *
+ *  The subconscious's own result (found/empty) is sticky — it reflects the LAST completed run, not a timer, since a run
+ *  can finish minutes before anyone looks at the panel and "it already went back to idle" read as broken. A plain
+ *  (non-subconscious) hint delivery still only flashes green for GREEN_FOR_S: that signal fires often enough that a
+ *  timer reads as activity, not as a stuck state. */
+export function brainState(
+  snap: RecSnapshot,
+  sub: { active: boolean; outcome: SubconsciousOutcome },
+  now = Date.now() / 1000
+): BrainState {
   const age = now - snap.lastTs
 
   if (!snap.ok && snap.error && !snap.error.startsWith('no runtime')) {
@@ -332,8 +343,16 @@ export function brainState(snap: RecSnapshot, subconsciousActive: boolean, now =
     return 'red'
   }
 
-  if (subconsciousActive) {
+  if (sub.active) {
     return 'yellow'
+  }
+
+  if (sub.outcome === 'found') {
+    return 'green'
+  }
+
+  if (sub.outcome === 'empty') {
+    return 'quiet'
   }
 
   if (DELIVERED.includes(snap.lastDecision) && age <= GREEN_FOR_S) {
@@ -346,6 +365,7 @@ export function brainState(snap: RecSnapshot, subconsciousActive: boolean, now =
 export const STATE_WORD: Record<BrainState, string> = {
   green: 'triggered',
   grey: 'idle',
+  quiet: 'no insight',
   red: 'error',
   yellow: 'subconscious'
 }
