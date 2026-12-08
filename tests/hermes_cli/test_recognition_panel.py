@@ -167,3 +167,13 @@ def test_resting_modes_toggle_and_expanded_is_not_persisted(tmp_path, monkeypatc
     assert json.loads((tmp_path / "p.json").read_text())["mode"] == "compact"
     (tmp_path / "p.json").write_text(json.dumps({"mode": "expanded"}))
     assert P.load_mode() == "hidden"                                         # "expanded" is never a resting mode
+
+
+def test_expanded_shows_agent_responses_and_silenced_repeats(tmp_path):
+    db = make_db(tmp_path / "r.sqlite", [row(), row(decision="suppressed_topic", vec=0.0)])
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE topic_ledger (id INTEGER PRIMARY KEY, session_id TEXT, status TEXT)")
+    conn.executemany("INSERT INTO topic_ledger(session_id,status) VALUES ('s1',?)", [("tried_found",), ("delivered",), ("later",)])
+    conn.commit(); conn.close()
+    txt = text_of(P.render_lines(P.read_snapshot(db, "s1", "naruto"), "expanded", 160, 50, (False, "")))
+    assert "tried 1 (found 1)" in txt and "later 1" in txt and "no reply 1" in txt and "repeats silenced 1" in txt

@@ -101,7 +101,7 @@ def read_snapshot(db: Path, session_id: str, profile: str, now: Optional[float] 
     now = now or time.time()
     snap: dict[str, Any] = {"ok": False, "error": "", "events": [], "counts": {}, "delivered": 0, "cached": 0,
                             "p50": None, "p95": None, "last_score": None, "last_ts": 0.0, "last_decision": "",
-                            "profile_24h": {"delivered": 0, "timeouts": 0, "errors": 0}, "at": now}
+                            "profile_24h": {"delivered": 0, "timeouts": 0, "errors": 0}, "acks": {}, "at": now}
     if not db.exists():
         snap["error"] = "no runtime.sqlite yet"
         return snap
@@ -115,6 +115,9 @@ def read_snapshot(db: Path, session_id: str, profile: str, now: Optional[float] 
                 f"SELECT d.id, d.ts, d.tool, d.decision, d.cue_id, d.doc_key, d.score, d.vec, d.latency_ms, "
                 f"d.detail, {fb} AS verdict FROM decisions d {join} WHERE d.session_id=? "
                 f"ORDER BY d.id DESC LIMIT 60", (session_id or "",)).fetchall()
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name='topic_ledger'").fetchone():
+                for r in conn.execute("SELECT status, count(*) n FROM topic_ledger WHERE session_id=? GROUP BY status", (session_id or "",)):
+                    snap["acks"][r["status"]] = r["n"]
             since = now - 86400
             for r in conn.execute("SELECT decision, count(*) n FROM decisions WHERE ts>? AND detail LIKE ? "
                                   "GROUP BY decision", (since, f'%"profile": "{profile}"%')):
@@ -308,6 +311,12 @@ def render_lines(snap: dict[str, Any], mode: str, cols: int, rows: int, sub: tup
     day = snap.get("profile_24h", {})
     lines.append([(f"fg:{GREY}", _fit(f"profile 24h: {day.get('delivered', 0)} delivered · {day.get('timeouts', 0)} "
                                        f"timeouts · {day.get('errors', 0)} errors", inner))])
+    acks = snap.get("acks") or {}
+    if acks or c.get("suppressed_topic"):
+        lines.append([(f"fg:{GREY}", _fit(
+            f"agent: tried {acks.get('tried_found', 0) + acks.get('tried_nothing', 0)} (found {acks.get('tried_found', 0)}) · "
+            f"not applicable {acks.get('not_applicable', 0)} · later {acks.get('later', 0)}", inner))])
+        lines.append([(f"fg:{GREY}", _fit(f"no reply {acks.get('delivered', 0)} · repeats silenced {c.get('suppressed_topic', 0)}", inner))])
     lines.append([(f"fg:{GREY}", "─" * inner)])
     events = snap.get("events", [])
     budget = max(3, min(8, rows // 2 - len(lines) - 6))
