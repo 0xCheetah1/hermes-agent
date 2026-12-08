@@ -396,6 +396,29 @@ def test_next_live_turn_cancels_the_fork(forks, consented):
     assert _settled(handle).outcome == "cancelled" and handle.cancelled
 
 
+def test_next_live_turn_keeps_a_persistent_fork_running(forks, consented):
+    forks.script = _blocking
+    parent = _agent()
+    token = issue_side_question_token(parent, [], "turn-1")
+    handle = _ctx(consented).fork_session(token, "q", persistent=True)
+    fork = _wait_built(forks)
+    assert fork.started.wait(10)
+    background_review.cancel_background_review_for_live_turn(parent, include_persistent=False)
+    assert not handle.done and not handle.cancelled
+    fork.interrupted.set()
+    assert _settled(handle).outcome != "cancelled"
+
+
+def test_session_teardown_cancels_a_persistent_fork(forks, consented):
+    forks.script = _blocking
+    parent = _agent()
+    token = issue_side_question_token(parent, [], "turn-1")
+    handle = _ctx(consented).fork_session(token, "q", persistent=True)
+    assert _wait_built(forks).started.wait(10)
+    background_review.cancel_background_review_for_live_turn(parent)
+    assert _settled(handle).outcome == "cancelled" and handle.cancelled
+
+
 def test_handle_cancel_and_timeout(forks, consented):
     forks.script = _blocking
     parent = _agent()

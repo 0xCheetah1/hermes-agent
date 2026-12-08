@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 from contextlib import suppress
+from typing import Any
 
 from agent.notice_clear import deliver_notice_clear
 from hermes_cli.gateway_client import GatewayClientError, GatewayRPCError
@@ -88,6 +89,11 @@ class _Turn:
 class GatewayAgent:
     """Gateway-backed stand-in for ``run_agent.AIAgent`` (constructed at the same call site)."""
 
+    # Set by the CLI. Declared class-level so non-CLI callers and type checkers see the seam;
+    # actual values are assigned in __init__.
+    subconscious_status_callback: Any = None
+    knowledge_provenance_callback: Any = None
+
     platform = "cli"
     _supports_active_turn_redirect = True
 
@@ -145,6 +151,10 @@ class GatewayAgent:
         # Set by the CLI: paints a turn another surface sent into this session (``gateway_tools_notify``)
         # from frames this agent reads between or ahead of its own turns.
         self.viewer_turn_callback = None
+        # Set by the CLI: UI-only 🧠 activity from the gateway's session event stream.
+        self.subconscious_status_callback = None
+        # Set by the CLI: UI-only 📚/💡/🧠/🔍 knowledge-source indicators.
+        self.knowledge_provenance_callback = None
         self.suppress_status_output = False
         self._print_fn = None
         # Inert private attributes main's CLI writes (CALLMAP §3.2).
@@ -847,6 +857,22 @@ class GatewayAgent:
                 return
             params = frame.get("params") if isinstance(frame, dict) else None
             if isinstance(params, dict) and params.get("session_id") == self.session_id:
+                if params.get("type") == "plugin.subconscious.status":
+                    callback = self.subconscious_status_callback
+                    if callback is not None:
+                        try:
+                            callback(params.get("payload") or {})
+                        except Exception:
+                            logger.debug("subconscious status paint failed", exc_info=True)
+                    continue
+                if params.get("type") == "knowledge.provenance":
+                    callback = self.knowledge_provenance_callback
+                    if callback is not None:
+                        try:
+                            callback(params.get("payload") or {})
+                        except Exception:
+                            logger.debug("knowledge provenance paint failed", exc_info=True)
+                    continue
                 missed_start(self._state(), params)
                 self._paint_viewer_turn(params)
 
@@ -1124,6 +1150,24 @@ class GatewayAgent:
         line = review_summary_line(payload)
         if line:
             self._emit_print(line)
+
+    def _on_subconscious_status(self, payload, stream_callback, starts):
+        """UI-only status event: hand it to the CLI's footer, never to the model."""
+        callback = self.subconscious_status_callback
+        if callback is not None and isinstance(payload, dict):
+            try:
+                callback(payload)
+            except Exception:
+                logger.debug("subconscious status paint failed", exc_info=True)
+
+    def _on_knowledge_provenance(self, payload, stream_callback, starts):
+        """UI-only source indicator: paint it in the footer, never in the model context."""
+        callback = self.knowledge_provenance_callback
+        if callback is not None and isinstance(payload, dict):
+            try:
+                callback(payload)
+            except Exception:
+                logger.debug("knowledge provenance paint failed", exc_info=True)
 
     def _emit_print(self, text):
         if self.suppress_status_output:
@@ -1552,6 +1596,8 @@ _HANDLERS = {
     "reaction": GatewayAgent._on_reaction,
     "agent.print": GatewayAgent._on_print,
     "review.summary": GatewayAgent._on_review_summary,
+    "plugin.subconscious.status": GatewayAgent._on_subconscious_status,
+    "knowledge.provenance": GatewayAgent._on_knowledge_provenance,
     "approval.request": GatewayAgent._on_approval,
     "clarify.request": GatewayAgent._on_clarify,
     "connection.request": GatewayAgent._on_connection_request,

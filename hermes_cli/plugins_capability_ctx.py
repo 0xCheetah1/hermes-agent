@@ -61,6 +61,7 @@ class PluginCapabilityCtxMixin:
     def fork_session(
         self, token: str, prompt: str, *, tools=(), max_iterations: int = 8, input_budget: Optional[int] = None,
         task: Optional[str] = None, timeout: Optional[float] = None, on_tool=None,
+        persistent: bool = False,
     ):
         """Fork the session's own agent after the turn that just ended and run ``prompt`` in the
         background; a :class:`agent.plugin_session_fork.PluginForkHandle`, or None.
@@ -73,7 +74,9 @@ class PluginCapabilityCtxMixin:
         any other tool returns None and leaves the token unspent), runs
         at most ``max_iterations`` (<= 16) loop iterations within the review's input-token budget
         (``input_budget`` can only lower it), auto-denies dangerous commands, writes nothing to
-        the transcript, and is cancelled when the session starts its next turn.
+        the transcript, and is cancelled when the session starts its next turn unless
+        ``persistent=True``: that session-scoped research fork survives later live turns but is
+        still bounded, explicitly cancellable and cancelled on session teardown.
         ``task`` routes it through one of this plugin's ``register_auxiliary_task`` lanes.
         ``on_tool(name, args)`` is called on the fork's thread as each allowed tool call starts.
         Needs ``llm.session_fork``; without it this returns None and leaves the token unspent."""
@@ -91,7 +94,7 @@ class PluginCapabilityCtxMixin:
         return start_session_fork(
             token, prompt, plugin_id=self.plugin_id, home=self._manager.home_path, tools=tools,
             max_iterations=max_iterations, input_budget=input_budget, task=task, timeout=timeout, owned_tasks=owned,
-            own_tools=lambda: self._fork_tool_names(live), on_tool=on_tool)
+            own_tools=lambda: self._fork_tool_names(live), on_tool=on_tool, persistent=persistent)
 
     def _fork_tool_names(self, live) -> frozenset:
         """What this plugin's forks may name: its own tools plus the operator's ``fork_tools``

@@ -141,6 +141,10 @@ class _ForkJob:
     own_tools: Callable[[], Iterable[str]] = frozenset
     # ``on_tool(name, args)``: the plugin's live-progress callback, fork thread, allowed calls only.
     on_tool: Optional[Callable[[str, Any], None]] = None
+    # Session-scoped fork (subconscious research): the next live turn does not fence it.
+    # Still profile-bound, tool-allowlisted, bounded by timeout/input budget, explicitly
+    # cancellable, and cancelled on session teardown; this only changes turn preemption.
+    persistent: bool = False
     handle: PluginForkHandle = field(init=False)
     # Guarded by ``_lock``: the idle-queue slot while deferred; ``launched`` once ``_launch``
     # admitted the job, after which only its worker settles the handle.
@@ -194,6 +198,7 @@ def start_session_fork(
     token: Any, prompt: Any, *, plugin_id: str, home: Any, tools: Any = (), max_iterations: Any = DEFAULT_MAX_ITERATIONS,
     input_budget: Any = None, task: Optional[str] = None, timeout: Any = None, owned_tasks: Iterable[str] = (),
     own_tools: Callable[[], Iterable[str]] = frozenset, on_tool: Optional[Callable[[str, Any], None]] = None,
+    persistent: bool = False,
 ) -> Optional[PluginForkHandle]:
     """Spend the lease behind ``token`` on one background fork; its handle, or None (bad token,
     expired lease, another profile's lease, a tool outside :func:`fork_tool_allowlist`, a tool the
@@ -202,8 +207,11 @@ def start_session_fork(
     ``tool_call`` (:func:`_deferred_call_note`); ``tools[]`` stays the session's. The lease is consumed by every
     call except another profile's and one naming a tool outside the allowlist. ``own_tools``
     returns the plugin's own tool names (plus the core tools its operator granted it); it is read
-    here and again when the fork starts. ``on_tool`` hears each allowed call as it starts. Never
-    raises: a fork whose worker thread cannot start returns its handle settled ``error:spawn``."""
+    here and again when the fork starts. ``on_tool`` hears each allowed call as it starts. A
+    ``persistent`` fork is session-scoped research: it survives the session's next live turn but
+    is still bounded by the timeout/input budget, explicitly cancellable and cancelled on session
+    teardown. Never raises: a fork whose worker thread cannot start returns its handle settled
+    ``error:spawn``."""
     from agent.background_review import _BackgroundReviewRun
     from agent.side_question_lease import lease_parent, take_lease
 
@@ -233,7 +241,7 @@ def start_session_fork(
     run = _BackgroundReviewRun()
     job = _ForkJob(plugin_id, capture, prompt, names, _bounded_int(max_iterations, 1, MAX_ITERATIONS) or DEFAULT_MAX_ITERATIONS,
                    _bounded_int(input_budget, 1), task_cfg, _clamped_timeout(timeout), run, own_tools,
-                   on_tool if callable(on_tool) else None)
+                   on_tool if callable(on_tool) else None, persistent=bool(persistent))
     job.handle = PluginForkHandle(plugin_id, lambda: _cancel_job(job))
     parent = capture.parent_ref()
     if parent is not None and capture.context.copy().run(_should_defer, parent, task_cfg):
@@ -363,12 +371,17 @@ def _launch(job: _ForkJob) -> None:
 def _launch_refusal(parent: Any, job: _ForkJob) -> Optional[str]:
     """Why ``job`` may not start now (caller holds ``_lock``), or None. A fork of a turn an
     interrupt already fenced, or of a turn the parent has moved past, is cancelled: that interrupt
-    ran before the job was registered, so it could not fence the job itself."""
+    ran before the job was registered, so it could not fence the job itself. A persistent
+    session-scoped fork is exempt from live-turn preemption, but still refused when explicitly
+    cancelled or when its parent is gone."""
     if parent is None:
         return "refused:parent_gone"
+    if job.run.cancel_requested.is_set():
+        return "cancelled"
+    if job.persistent:
+        return None
     turn = job.capture.turn_id
-    if (job.run.cancel_requested.is_set() or getattr(parent, "_current_turn_id", turn) != turn
-            or getattr(parent, "_plugin_forks_fenced_turn", None) == turn):
+    if getattr(parent, "_current_turn_id", turn) != turn or getattr(parent, "_plugin_forks_fenced_turn", None) == turn:
         return "cancelled"
     return None
 
@@ -424,12 +437,16 @@ def launched_fork_runs(agent: Any) -> list:
         return [job.run for job in (getattr(agent, "_plugin_fork_jobs", None) or ()) if job.launched]
 
 
-def interrupt_plugin_forks(agent: Any, *, message: str, tool_reason: str) -> list:
+def interrupt_plugin_forks(agent: Any, *, message: str, tool_reason: str,
+                           include_persistent: bool = True) -> list:
     """Fence every fork of ``agent`` (deferred, launching or running) and refuse any fork of the
-    current turn not registered yet; the runs to await (``request_done``)."""
+    current turn not registered yet; the runs to await (``request_done``). ``include_persistent``
+    is False for a new live turn: a session-scoped persistent research fork keeps running. Session
+    teardown and explicit stop call with the default True and still cancel it."""
     with _lock:
         agent._plugin_forks_fenced_turn = getattr(agent, "_current_turn_id", None)
-        jobs = list(getattr(agent, "_plugin_fork_jobs", None) or ())
+        jobs = [job for job in (getattr(agent, "_plugin_fork_jobs", None) or ())
+                if include_persistent or not job.persistent]
         fenced = [(job, *_fence_locked(job, "cancelled")) for job in jobs]
     for job, fork, never_launched in fenced:
         _after_fence(job, fork, never_launched, message=message, tool_reason=tool_reason)

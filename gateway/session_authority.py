@@ -1385,7 +1385,8 @@ class SessionAuthority:
                     # cancel it before the turn (its bounded wait runs off-loop). Inside the try: a
                     # drain cancelled here must still clear the executing stamp.
                     from agent.background_review import cancel_background_review_for_live_turn
-                    await asyncio.to_thread(cancel_background_review_for_live_turn, live.review)
+                    await asyncio.to_thread(cancel_background_review_for_live_turn, live.review,
+                                            include_persistent=False)
                 await settled(ref)  # plugins see a session's open before its first turn
                 return await execute_finite_admission(self, ref, row), 'completed'
             finally:

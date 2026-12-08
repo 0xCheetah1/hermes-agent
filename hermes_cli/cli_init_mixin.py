@@ -564,6 +564,31 @@ class CLIInitMixin:
         self._tool_start_time: float = 0.0
         self._pending_tool_info: dict = {}  # function_name -> [(preview, args)] for stacked scrollback
         self._spinner_text = self._command_status = ""
+        # Native, UI-only subconscious status line. Filled by the gateway's
+        # `plugin.subconscious.status` session event; never written into conversation state.
+        from hermes_cli.subconscious_activity import config_for_display
+        _display_cfg = CLI_CONFIG.get("display") if isinstance(CLI_CONFIG, dict) else None
+        (_sub_indicator_enabled, _sub_indicator_elapsed,
+         self._subconscious_indicator_hold) = config_for_display(
+            _display_cfg if isinstance(_display_cfg, dict) else {})
+        self._subconscious_indicator_enabled = _sub_indicator_enabled
+        self._subconscious_indicator_show_elapsed = _sub_indicator_elapsed
+        self._subconscious_activity_text = ""
+        self._subconscious_activity_started = 0.0
+        self._subconscious_activity_until = 0.0
+        self._subconscious_activity_timer = None
+        _kp_cfg = (CLI_CONFIG.get("knowledge_provenance")
+                   if isinstance(CLI_CONFIG, dict) else None)
+        _kp_cfg = _kp_cfg if isinstance(_kp_cfg, dict) else {}
+        self._knowledge_provenance_enabled = bool(
+            _kp_cfg.get("enabled", True) and _kp_cfg.get("show_indicators", True))
+        try:
+            self._knowledge_provenance_hold = float(_kp_cfg.get("hold_seconds", 8.0))
+        except (TypeError, ValueError):
+            self._knowledge_provenance_hold = 8.0
+        self._knowledge_provenance_text = ""
+        self._knowledge_provenance_until = 0.0
+        self._knowledge_provenance_timer = None
         self._last_scrollback_tool: str = ""  # "new" mode dedup
         self._command_running = self._command_blocks_input = False
         # Petdex mascot (display.pet): kitty placeholders on kitty/Ghostty, half-blocks elsewhere.

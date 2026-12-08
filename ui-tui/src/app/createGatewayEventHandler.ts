@@ -1315,6 +1315,75 @@ export function createGatewayEventHandler(ctx: GatewayEventHandlerContext): (ev:
         turnController.startMessage()
 
         return
+      case 'knowledge.provenance': {
+        const p = ev.payload
+
+        if (!p) {
+          return
+        }
+
+        const icon = String(p.icon || '').trim()
+        const label = String(p.label || '').trim()
+        const doc = String(p.doc || '').trim()
+        const text = [icon, label].filter(Boolean).join(' ') + (doc ? ` · ${doc}` : '')
+
+        if (text) {
+          setStatus(text)
+          restoreStatusAfter(8000)
+        }
+
+        return
+      }
+
+      case 'plugin.subconscious.status': {
+        const p = ev.payload
+
+        if (!p) {
+          return
+        }
+
+        const state = String(p.state || '').trim().toLowerCase()
+
+        const labels: Record<string, string> = {
+          started: 'Subconscious reasoning started',
+          exploring: 'Knowledge exploration in progress',
+          insight: 'Insight delivered',
+          silent: 'Completed without useful insight',
+          failed: 'Failed',
+          cancelled: 'Cancelled'
+        }
+
+        let label = labels[state] || ''
+
+        if (state === 'insight' && p.shadow) {
+          label = 'Insight ready (shadow)'
+        } else if (state === 'insight' && p.delivered === false) {
+          label = 'Insight ready'
+        }
+
+        if (!label) {
+          return
+        }
+
+        let text = `🧠 ${label}`
+        const elapsedMs = Number(p.elapsed_ms)
+
+        if (Number.isFinite(elapsedMs) && elapsedMs >= 0) {
+          const seconds = elapsedMs / 1000
+
+          if (seconds >= 60) {
+            text += ` · ${Math.floor(seconds / 60)}m${String(Math.floor(seconds % 60)).padStart(2, '0')}s`
+          } else {
+            text += ` · ${seconds.toFixed(1)}s`
+          }
+        }
+
+        setStatus(text)
+        restoreStatusAfter(8000)
+
+        return
+      }
+
       case 'status.update': {
         const p = ev.payload
 
@@ -1829,6 +1898,14 @@ export function createGatewayEventHandler(ctx: GatewayEventHandlerContext): (ev:
 
         if (typeof text === 'string' && text.trim()) {
           turnController.recordInterimMessage(text)
+          // Native TUI parity with the classic CLI: show the commentary while the
+          // turn is still running instead of only exposing it in the final reply.
+          const preview = text.replace(/\s+/g, ' ').trim().slice(0, 140)
+
+          if (preview) {
+            setStatus(preview)
+            restoreStatusAfter(8000)
+          }
         }
 
         return

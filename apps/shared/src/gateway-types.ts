@@ -73,6 +73,15 @@ export interface CanonicalGatewayEventMap {
   'approval.settled': Pick<CanonicalSharedPrompt, 'execution_generation' | 'prompt_id'>
   'clarify.request': CanonicalClarifyPrompt
   'clarify.settled': Pick<CanonicalSharedPrompt, 'execution_generation' | 'prompt_id'>
+  /** UI-only source indicator from agent/knowledge_provenance.py. */
+  'knowledge.provenance': { source?: string; icon?: string; label?: string; doc?: string; ref?: string }
+  /** UI-only subconscious lifecycle line from the subconscious plugin. */
+  'plugin.subconscious.status': {
+    state?: string
+    elapsed_ms?: number
+    shadow?: boolean
+    delivered?: boolean
+  }
 }
 
 export type AnyGatewayEventMap = CanonicalGatewayEventMap & GatewayEventMap

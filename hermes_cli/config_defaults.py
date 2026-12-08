@@ -920,6 +920,15 @@ DEFAULT_CONFIG = {
         "turn_summary": True,
         # CLI-only: cumulative turn output tokens on the live spinner ("· ↓ 1.2k tok").
         "spinner_token_flow": True,
+        # CLI/TUI-only, UI-only status line for the subconscious research fork. It rides the
+        # session event stream (never a model message, prompt, or tool result) and shows
+        # 🧠 started / exploring / insight / silent / failed. Disable without touching the
+        # plugin's behavior; `hold_seconds` is how long a terminal result stays visible.
+        "subconscious_indicator": {
+            "enabled": True,
+            "show_elapsed": True,
+            "hold_seconds": 8.0,
+        },
         # Gateway tool-progress grouping where edits are supported: "accumulate" edits one bubble |
         # "separate" one message per tool (noisier). Needs tool_progress enabled. Per-platform:
         # display.platforms.<platform>.tool_progress_grouping.
@@ -1436,6 +1445,18 @@ DEFAULT_CONFIG = {
         # through the unchanged-file dedup and, if still over, drops the oldest entries (0 = keep
         # the ledger append-only forever, the previous behaviour).
         "ledger_max_bytes": 5 * 1024 * 1024,
+    },
+
+    # Knowledge provenance — lightweight, UI/log-only record of external knowledge use.
+    # Never injected into prompts; disabling it stops both capture and terminal indicators.
+    "knowledge_provenance": {
+        "enabled": True,
+        "show_indicators": True,
+        "capture_actions": True,
+        "dedupe_seconds": 300.0,
+        "influence_window_seconds": 900.0,
+        "max_actions": 8,
+        "hold_seconds": 8.0,
     },
 
     # Curator — background maintenance of AGENT-CREATED skills (never hub-installed): marks

@@ -69,6 +69,25 @@ def queue_admitted_turn(cli, store) -> None:
         params = frame.get("params") if isinstance(frame, dict) else None
         if not isinstance(params, dict) or params.get("session_id") != session_id:
             continue
+        if params.get("type") == "plugin.subconscious.status":
+            # UI-only 🧠 activity from the subconscious plugin. It is never a model message,
+            # tool result or admission: paint it on the footer and move on.
+            handler = getattr(cli, "_on_subconscious_activity", None)
+            if callable(handler):
+                try:
+                    handler(params.get("payload") or {})
+                except Exception:
+                    pass
+            continue
+        if params.get("type") == "knowledge.provenance":
+            # UI-only 📚/💡/🧠/🔍 source indicator. No conversation or model content.
+            handler = getattr(cli, "_on_knowledge_provenance", None)
+            if callable(handler):
+                try:
+                    handler(params.get("payload") or {})
+                except Exception:
+                    pass
+            continue
         if params.get("type") in ("review.summary", "plugin.card"):
             # The background review (/refine, the post-turn review) reports after its turn settled; a
             # plugin's card is a note between turns. Both print as main's status line.

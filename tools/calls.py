@@ -83,6 +83,16 @@ def _emit_post_tool_call_hook(
     fields are derived from the result only past that gate when status is None."""
     if _post_tool_call_hook_suppressed.get():
         return
+    # Lightweight, fail-open provenance capture. This runs before the plugin hook gate:
+    # provenance must work even when no post_tool_call plugin is installed, and it never
+    # calls a model or changes the result.
+    try:
+        if session_id:
+            from agent.knowledge_provenance import on_tool_result
+            on_tool_result(session_id=session_id, tool_name=function_name,
+                           args=function_args, result=result)
+    except Exception:
+        pass
     try:
         from hermes_cli.lifecycle import has_hook, invoke_hook
         if not has_hook("post_tool_call"):

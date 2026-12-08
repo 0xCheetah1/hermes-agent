@@ -331,6 +331,14 @@ def _render_skill_block(
         bump_use(skill_name, task_id=task_id)
     except Exception:
         pass
+    try:
+        from agent.knowledge_provenance import record
+        record(session_id=str(task_id or ""), source="skill",
+               source_doc=str(skill_dir or skill_name), source_ref=skill_name,
+               detail="skill activation", utilization="confirmed",
+               evidence="explicit skill load")
+    except Exception:
+        pass
     return _build_skill_message(loaded_skill, skill_dir, activation_note, session_id=task_id, **message_kwargs)
 
 

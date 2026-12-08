@@ -605,11 +605,158 @@ class CLIStatusBarMixin:
             return max(1, -(-self._status_bar_display_width(spinner_line) // width))
         return 1
 
+    def _subconscious_activity_line(self) -> str:
+        """The transient 🧠 status line, or ``""`` when it is off/expired.
+
+        This is presentation only: it reads a session-event payload that was already rendered by
+        ``hermes_cli.subconscious_activity`` and never touches conversation or model state.
+        """
+        if not getattr(self, "_subconscious_indicator_enabled", False):
+            return ""
+        until = float(getattr(self, "_subconscious_activity_until", 0.0) or 0.0)
+        if until and time.monotonic() >= until:
+            self._clear_subconscious_activity()
+            return ""
+        return str(getattr(self, "_subconscious_activity_text", "") or "")
+
+    def _subconscious_activity_active(self) -> bool:
+        return bool(self._subconscious_activity_line())
+
+    def _clear_subconscious_activity(self) -> None:
+        self._subconscious_activity_text = ""
+        self._subconscious_activity_until = 0.0
+        timer = getattr(self, "_subconscious_activity_timer", None)
+        self._subconscious_activity_timer = None
+        if timer is not None:
+            try:
+                timer.cancel()
+            except Exception:
+                pass
+
+    def _expire_subconscious_activity(self) -> None:
+        self._clear_subconscious_activity()
+        invalidate = getattr(self, "_invalidate", None)
+        if callable(invalidate):
+            try:
+                invalidate(min_interval=0.0)
+            except Exception:
+                pass
+
+    def _on_subconscious_activity(self, payload: Any) -> None:
+        """Receive one UI-only ``plugin.subconscious.status`` event from the gateway.
+
+        The event rides the session event stream; it is not a message, not a tool result and not
+        model input. A terminal result stays visible for ``hold_seconds`` and then clears itself.
+        """
+        if not getattr(self, "_subconscious_indicator_enabled", False) or not isinstance(payload, dict):
+            return
+        from hermes_cli.subconscious_activity import is_active, render_status, state_of
+
+        state = state_of(payload)
+        if state == "started":
+            self._subconscious_activity_started = time.monotonic()
+        if state and state not in {"started", "exploring"} and not payload.get("elapsed_ms"):
+            started = float(getattr(self, "_subconscious_activity_started", 0.0) or 0.0)
+            if started:
+                payload = dict(payload)
+                payload["elapsed_ms"] = (time.monotonic() - started) * 1000.0
+        text = render_status(
+            payload,
+            show_elapsed=bool(getattr(self, "_subconscious_indicator_show_elapsed", True)),
+        )
+        if not text:
+            return
+        self._subconscious_activity_text = text
+        active = is_active(payload)
+        hold = float(getattr(self, "_subconscious_indicator_hold", 8.0) or 0.0)
+        self._subconscious_activity_until = 0.0 if active else time.monotonic() + hold
+        timer = getattr(self, "_subconscious_activity_timer", None)
+        if timer is not None:
+            try:
+                timer.cancel()
+            except Exception:
+                pass
+            self._subconscious_activity_timer = None
+        if not active and hold > 0:
+            timer = threading.Timer(hold, self._expire_subconscious_activity)
+            timer.daemon = True
+            self._subconscious_activity_timer = timer
+            timer.start()
+        invalidate = getattr(self, "_invalidate", None)
+        if callable(invalidate):
+            invalidate(min_interval=0.0)
+
+    def _knowledge_provenance_line(self) -> str:
+        if not getattr(self, "_knowledge_provenance_enabled", False):
+            return ""
+        until = float(getattr(self, "_knowledge_provenance_until", 0.0) or 0.0)
+        if until and time.monotonic() >= until:
+            self._clear_knowledge_provenance()
+            return ""
+        return str(getattr(self, "_knowledge_provenance_text", "") or "")
+
+    def _knowledge_provenance_active(self) -> bool:
+        return bool(self._knowledge_provenance_line())
+
+    def _clear_knowledge_provenance(self) -> None:
+        self._knowledge_provenance_text = ""
+        self._knowledge_provenance_until = 0.0
+        timer = getattr(self, "_knowledge_provenance_timer", None)
+        self._knowledge_provenance_timer = None
+        if timer is not None:
+            try:
+                timer.cancel()
+            except Exception:
+                pass
+
+    def _expire_knowledge_provenance(self) -> None:
+        self._clear_knowledge_provenance()
+        invalidate = getattr(self, "_invalidate", None)
+        if callable(invalidate):
+            try:
+                invalidate(min_interval=0.0)
+            except Exception:
+                pass
+
+    def _on_knowledge_provenance(self, payload: Any) -> None:
+        """Paint a UI-only 📚/💡/🧠/🔍 source indicator from the gateway event stream."""
+        if not getattr(self, "_knowledge_provenance_enabled", False) or not isinstance(payload, dict):
+            return
+        try:
+            from agent.knowledge_provenance import render_indicator
+        except Exception:
+            return
+        text = render_indicator(payload)
+        if not text:
+            return
+        self._knowledge_provenance_text = text
+        hold = max(0.0, float(getattr(self, "_knowledge_provenance_hold", 8.0) or 0.0))
+        self._knowledge_provenance_until = time.monotonic() + hold
+        timer = getattr(self, "_knowledge_provenance_timer", None)
+        if timer is not None:
+            try:
+                timer.cancel()
+            except Exception:
+                pass
+            self._knowledge_provenance_timer = None
+        if hold > 0:
+            timer = threading.Timer(hold, self._expire_knowledge_provenance)
+            timer.daemon = True
+            self._knowledge_provenance_timer = timer
+            timer.start()
+        invalidate = getattr(self, "_invalidate", None)
+        if callable(invalidate):
+            invalidate(min_interval=0.0)
+
     def _render_spinner_text(self) -> str:
         """The live spinner/status text exactly as rendered in the TUI."""
+        activity = " · ".join(
+            part for part in (self._subconscious_activity_line(),
+                              self._knowledge_provenance_line()) if part
+        )
         txt = getattr(self, "_spinner_text", "")
         if not txt:
-            return ""
+            return f"  {activity}" if activity else ""
         flow = self._spinner_token_flow()
         t0 = getattr(self, "_tool_start_time", 0) or 0
         if t0 > 0:
@@ -620,8 +767,10 @@ class CLIStatusBarMixin:
                                 minutes=f"{int(elapsed // 60):02d}", seconds=f"{int(elapsed % 60):02d}")
             else:
                 elapsed_str = t("cli.shared.duration_s", seconds=f"{elapsed:5.1f}")
-            return f"  {txt}  ({elapsed_str} · {flow})" if flow else f"  {txt}  ({elapsed_str})"
-        return f"  {txt}  ({flow})" if flow else f"  {txt}"
+            rendered = f"  {txt}  ({elapsed_str} · {flow})" if flow else f"  {txt}  ({elapsed_str})"
+        else:
+            rendered = f"  {txt}  ({flow})" if flow else f"  {txt}"
+        return f"{rendered}  ·  {activity}" if activity else rendered
 
     def _spinner_token_flow(self) -> str:
         """Cumulative output tokens for the running turn, for the spinner."""

@@ -230,11 +230,27 @@ def _cwd_label() -> str:
 
 
 def activity_text(cli) -> str:
-    """What the agent is doing: the classic spinner's text (kaomoji face or tool emoji included)."""
+    """What the agent is doing: the classic spinner's text (kaomoji face or tool emoji included),
+    with the UI-only subconscious status line when one is live."""
+    sub = ""
+    for attr in ("_subconscious_activity_line", "_knowledge_provenance_line"):
+        get_line = getattr(cli, attr, None)
+        if callable(get_line):
+            try:
+                line = str(get_line() or "").strip()
+            except Exception:
+                line = ""
+            if line:
+                sub = f"{sub} · {line}" if sub else line
     if getattr(cli, "_command_running", False):
-        return str(getattr(cli, "_command_status", "") or "")
+        command = str(getattr(cli, "_command_status", "") or "")
+        return f"{command} · {sub}" if command and sub else (command or sub)
     text = str(getattr(cli, "_spinner_text", "") or "").strip()
-    return text or (t("cli.modern.working") if getattr(cli, "_agent_running", False) else "")
+    if not text and getattr(cli, "_agent_running", False):
+        text = t("cli.modern.working")
+    if text and sub:
+        return f"{text} · {sub}"
+    return text or sub
 
 
 def _turn_elapsed(cli) -> str:
@@ -267,7 +283,16 @@ def top_rule_fragments(cli) -> list:
     """``── ⠹ Running tests · 14s ─────────── calc helpers ─``: live status left, session title right."""
     width = max(10, cli._get_tui_terminal_width())
     rule, accent = rule_style(), f"fg:{_skin_hex('ui_accent', '#FFBF00')} bold"
-    busy = getattr(cli, "_agent_running", False) or getattr(cli, "_command_running", False)
+    check_sub = getattr(cli, "_subconscious_activity_active", None)
+    check_prov = getattr(cli, "_knowledge_provenance_active", None)
+    sub_active = False
+    for check in (check_sub, check_prov):
+        if callable(check):
+            try:
+                sub_active = sub_active or bool(check())
+            except Exception:
+                pass
+    busy = getattr(cli, "_agent_running", False) or getattr(cli, "_command_running", False) or sub_active
     left: list = []
     if busy:
         frame = _SPIN[int(time.monotonic() * 10) % len(_SPIN)]

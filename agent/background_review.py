@@ -197,6 +197,7 @@ def cancel_background_review_for_live_turn(
     *,
     message: str = "superseded by a new live turn",
     tool_reason: str = "background review superseded",
+    include_persistent: bool = True,
 ) -> None:
     """Cancel the current review and await its request-phase acknowledgement. Foreground priority:
     past the bounded deadline, warn and let the live turn proceed — self-improvement work must
@@ -212,7 +213,9 @@ def cancel_background_review_for_live_turn(
     every other interrupt/teardown mechanism (not tracked on ``session["running"]``, not joined by
     the run-thread wait), so this is the only thing that ever sets its ``_interrupt_requested``. Pass
     a reason-appropriate ``message``/``tool_reason`` when the caller isn't the live-turn-preemption
-    path so diagnostics describe the real cause.
+    path so diagnostics describe the real cause. ``include_persistent=False`` is the new-live-turn
+    path: a session-scoped research fork with ``persistent=True`` is left running; teardown and
+    explicit stop use the default ``True``.
 
     Inside :func:`turn_waits_for_background_work` (a plugin-injected turn) the running work is
     first given its bounded wait (:func:`_await_background_work`); whatever is still running after
@@ -224,7 +227,8 @@ def cancel_background_review_for_live_turn(
         _await_background_work(agent, wait)
     # Plugin session forks share the session id too: fenced and interrupted alongside the review,
     # awaited under the same bounded deadline.
-    plugin_runs = interrupt_plugin_forks(agent, message=message, tool_reason=tool_reason)
+    plugin_runs = interrupt_plugin_forks(agent, message=message, tool_reason=tool_reason,
+                                         include_persistent=include_persistent)
     with _optional_lock(agent, "_background_review_lock"):
         run = getattr(agent, "_background_review_run", None)
         legacy_agent = getattr(agent, "_background_review_agent", None)
