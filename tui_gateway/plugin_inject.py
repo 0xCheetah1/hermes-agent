@@ -39,7 +39,9 @@ def inject_tui_session_message(*, session_key: str, content: str, plugin_id: str
             (
                 (sid, session)
                 for sid, session in list(_sessions.items())
-                if isinstance(session, dict) and session.get("session_key") == session_key
+                if isinstance(session, dict) and (
+                    session.get("session_key") == session_key or sid == session_key
+                )
             ),
             None,
         )

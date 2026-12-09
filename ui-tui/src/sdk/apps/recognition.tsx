@@ -137,7 +137,16 @@ function subLabel(feed: Feed): string {
 
 // The terminal's own background (an OSC query, cached after the first ask) rather than a theme-derived fill — the
 // panel reads as a bordered window onto the same screen, not a visibly different-colored box pasted on top of it.
-const paneBg = (t: Theme) => terminalBackgroundHex() ?? t.color.statusBg
+const paneBg = (t: Theme) => {
+  const reported = terminalBackgroundHex()
+  // tmux answers OSC 11 with its own black fallback regardless of the outer
+  // terminal. Treat tmux (and the unset #000000 reply) as "unknown" so the
+  // floating card uses the theme surface instead of a black hole.
+  if (process.env.TMUX || !reported || reported.toLowerCase() === '#000000') {
+    return t.color.statusBg
+  }
+  return reported
+}
 
 function Card({ onIcon, t }: { onIcon: () => void; t: Theme }) {
   const feed = useFeed()

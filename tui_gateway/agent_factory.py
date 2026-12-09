@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 from .method_ctx import bind_module
 
 def _env_model_seed() -> str:
@@ -675,6 +677,12 @@ def _make_agent(
     # Load hooks alongside the same profile config used to construct this agent.
     from agent.shell_hooks import register_from_config
     register_from_config(cfg)
+    # TUI sessions are created in this process, not by the gateway. Discover and load
+    # agent plugins here too, otherwise plugin transform hooks (recognition, security
+    # guidance, …) are absent from every TUI turn even though the plugin shows enabled.
+    with contextlib.suppress(Exception):
+        from hermes_cli.plugins import discover_plugins
+        discover_plugins()
     system_prompt = _startup_system_prompt(cfg, session_id or key)
     model, runtime = _resolve_agent_model_runtime(model_override, provider_override)
     fallback_notice = runtime.pop("_fallback_notice", None)
