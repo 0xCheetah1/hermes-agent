@@ -674,7 +674,16 @@ function applySessionInfo(payload: unknown, { appendMessage, setHistoryItems, se
     markBubbleShown(started.input_id)
     // Submitted here: show it as it was typed, chips and their sections.
     const pastes = started.user ? takePastes(started.user) : undefined
-    appendMessage({ role: 'user', text: pastes?.display ?? started.user, ...(pastes && { pastes: pastes.pastes }) })
+    // Automation rows (background completions, delegation results) carry a
+    // display_kind on the admission. Preserve it so the live start renders the
+    // compact timeline label instead of dumping the whole model-facing result.
+    const displayKind = (started as { display_kind?: string }).display_kind
+    appendMessage({
+      role: 'user',
+      text: pastes?.display ?? started.user,
+      ...(pastes && { pastes: pastes.pastes }),
+      ...(displayKind ? { display_kind: displayKind } : {})
+    })
   }
 
   // A replayed snapshot can be the only terminal signal after reconnect.
