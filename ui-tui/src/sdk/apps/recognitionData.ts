@@ -45,6 +45,7 @@ export interface RecSnapshot {
   events: RecEvent[]
   lastDecision: string
   lastScore: null | number
+  lastScoreAt: null | number
   lastTs: number
   ok: boolean
   p50: null | number
@@ -62,6 +63,7 @@ export const emptySnapshot = (error = ''): RecSnapshot => ({
   events: [],
   lastDecision: '',
   lastScore: null,
+  lastScoreAt: null,
   lastTs: 0,
   ok: false,
   p50: null,
@@ -123,7 +125,7 @@ async function openDb(path: string, readOnly: boolean): Promise<Db> {
     DatabaseSync: new (p: string, o?: Record<string, unknown>) => Db
   }
 
-  return new DatabaseSync(path, { open: true, readOnly, timeout: 300 })
+  return new DatabaseSync(path, { open: true, readOnly, timeout: 5000 })
 }
 
 const num = (v: unknown, d = 0) =>
@@ -197,7 +199,9 @@ export async function readSnapshot(sessionKey: string, profile: string, now = Da
     for (const r of rows) {
       const d = parseDetail(r.detail)
       const decision = String(r.decision)
-      const sim = num(r.vec) || num(r.score)
+      const section = str(d.section, 80)
+      const signatureWeight = section === 'signature' ? num(d.weight, -1) : -1
+      const sim = signatureWeight >= 0 ? signatureWeight : num(r.vec) || num(r.score)
       const verdict = r.verdict === 'useful' || r.verdict === 'irrelevant' ? r.verdict : ''
 
       events.push({
@@ -208,7 +212,7 @@ export async function readSnapshot(sessionKey: string, profile: string, now = Da
         hint: str(d.hint, 600),
         id: num(r.id),
         latencyMs: num(r.latency_ms),
-        section: str(d.section, 80),
+        section,
         sim: DELIVERED.includes(decision) || decision === 'subconscious_event' ? sim : 0,
         tool: str(r.tool, 40),
         ts: num(r.ts),
@@ -237,6 +241,7 @@ export async function readSnapshot(sessionKey: string, profile: string, now = Da
 
     const delivered = events.find(e => DELIVERED.includes(e.decision))
     snap.lastScore = delivered ? delivered.sim : null
+    snap.lastScoreAt = delivered ? delivered.ts : null
 
     if (events[0]) {
       snap.lastTs = events[0].ts
