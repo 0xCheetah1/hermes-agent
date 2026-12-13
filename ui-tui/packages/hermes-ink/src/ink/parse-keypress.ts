@@ -943,6 +943,16 @@ function parseKeypress(s: string = ''): ParsedKey {
 
     case '\u001b[1;5C':
       return createNavKey(s, 'right', true)
+
+    // Ctrl+End — terminals emit one of these for the chord (xterm family,
+    // rxvt, and the number-tilde variants respectively). The TUI binds it to
+    // "jump to the bottom of the transcript".
+    case '\u001b[1;5F':
+
+    case '\u001b[4;5~':
+
+    case '\u001b[8;5~':
+      return createNavKey(s, 'end', true)
   }
 
   return key

@@ -272,7 +272,9 @@ export const browseScrollRow = (
 ) => (key.ctrl || key.meta || key.shift ? 0 : key.upArrow || ch === 'k' ? -1 : key.downArrow || ch === 'j' ? 1 : 0)
 
 export function shouldFallThroughForScroll(key: {
+  ctrl: boolean
   downArrow: boolean
+  end: boolean
   pageDown: boolean
   pageUp: boolean
   shift: boolean
@@ -285,6 +287,12 @@ export function shouldFallThroughForScroll(key: {
   }
 
   if (key.pageUp || key.pageDown) {
+    return true
+  }
+
+  // Ctrl+End jumps to the transcript tail; keep it working while a prompt
+  // overlay is asking a question about content the user wants to re-read.
+  if (key.ctrl && key.end) {
     return true
   }
 
@@ -835,6 +843,14 @@ export function useInputHandlers(ctx: InputHandlerContext): InputHandlerResult {
       const step = Math.max(4, Math.floor(viewport / 2))
 
       return scrollTranscript(key.pageUp ? -step : step)
+    }
+
+    // Ctrl+End — jump straight to the transcript tail instead of scrolling.
+    // Handy after reading back through a long session: one chord, no paging.
+    if (key.ctrl && key.end) {
+      terminal.scrollRef.current?.scrollToBottom()
+
+      return
     }
 
     // Escape-based voice bindings (ctrl/alt/super+escape) must win before the

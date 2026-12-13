@@ -14,7 +14,9 @@ import {
 } from '../app/useInputHandlers.js'
 
 const baseKey = {
+  ctrl: false,
   downArrow: false,
+  end: false,
   pageDown: false,
   pageUp: false,
   shift: false,
@@ -32,6 +34,11 @@ describe('shouldFallThroughForScroll — keep transcript scrolling alive during 
   it('falls through for PageUp / PageDown', () => {
     expect(shouldFallThroughForScroll({ ...baseKey, pageUp: true })).toBe(true)
     expect(shouldFallThroughForScroll({ ...baseKey, pageDown: true })).toBe(true)
+  })
+
+  it('falls through for Ctrl+End (jump to transcript tail), but not plain End', () => {
+    expect(shouldFallThroughForScroll({ ...baseKey, ctrl: true, end: true })).toBe(true)
+    expect(shouldFallThroughForScroll({ ...baseKey, end: true })).toBe(false)
   })
 
   it('falls through for Shift+ArrowUp / Shift+ArrowDown', () => {
